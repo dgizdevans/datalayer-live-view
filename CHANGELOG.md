@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.92] — 2026-12-13
+
+### Added
+
+- PII check, set by `PII_MODE` (`'none'` by default, `'light'`, `'full'`): entries with values that look like personal data are highlighted as `PII | …` and the findings are listed below them as path and value
+- `PII_PATTERNS` option: value formats searched anywhere inside string values — email, phone, payment card (confirmed by the Luhn check), IBAN
+- `PII_KEY_PATTERNS` option (`'full'` mode): key-name patterns — email, phone, first / last / full name, address, city, postcode, birthdate, country, payment card, bank account, national ID; a matching key flags every value under it
+- `pii` color in `COLORS`
+
 ## [0.91] — 2026-10-24
 
 ### Added

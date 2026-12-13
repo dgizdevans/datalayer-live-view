@@ -1,6 +1,6 @@
 /**
  * dataLayer Live View
- * Version: 0.91
+ * Version: 0.92
  * A lightweight DevTools script for real-time monitoring and debugging of dataLayer pushes.
  *
  * @author  dgizdevans
@@ -20,7 +20,35 @@
     event: { bg: 'green',   fg: 'white' },
     gtm:   { bg: '#dbdbdb', fg: 'white' },
     gtag:  { bg: '#9e9e9e', fg: 'white' },
-    data:  { bg: '#ffd54f', fg: 'black' }
+    data:  { bg: '#ffd54f', fg: 'black' },
+    pii:   { bg: '#ff9800', fg: 'black' }   // entry that contains PII
+  };
+
+  // ---------- PII check ----------
+
+  const PII_MODE = 'none';   // 'none' — off | 'light' — value patterns | 'full' — value + key patterns
+
+  const PII_PATTERNS = {     // value formats, searched anywhere inside string values ('light' and 'full')
+    email: /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i,   // name@domain.tld
+    phone: /\+?\d(?:[\s().-]?\d){6,14}/,               // 7–15 digits, optional leading +, separators: space ( ) . -
+    card:  /\b\d(?:[\s-]?\d){12,18}\b/,                // payment card: 13–19 digits, separators: space -; confirmed by Luhn check
+    iban:  /\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]){11,30}\b/i  // bank account (IBAN): country code + 2 check digits + 11–30 characters
+  };
+
+  const PII_KEY_PATTERNS = { // key-name patterns, matched against each key name ('full' only)
+    email:       /e-?mail/i,                                                // email, customer_email, customerBillingEmail, emailAddress
+    phone:       /phone|mobile/i,                                           // phone_number, customer_phone, phoneNumber
+    first_name:  /first_?name/i,                                            // first_name, firstName, customerBillingFirstName
+    last_name:   /last_?name|surname/i,                                     // last_name, lastName, customerBillingLastName
+    full_name:   /full_?name/i,                                             // full_name, fullName
+    address:     /address|street/i,                                         // address, customer_address_1, customerBillingAddress1, street
+    city:        /city/i,                                                   // city, customer_city, customerBillingCity
+    postcode:    /post_?code|postal|zip/i,                                  // postal_code, postcode, customer_zip, customerBillingPostcode
+    birthdate:   /birth_?date|date_?of_?birth/i,                            // birthdate, birthDate, date_of_birth
+    country:     /country/i,                                                // country, customer_country, customerBillingCountry
+    card:        /card_?number|card_?num|cc_?number|cvv|cvc/i,              // card_number, cardNumber, cc_number, cvv, cvc
+    bank:        /iban|bank_?account|account_?number/i,                     // iban, bank_account, accountNumber
+    national_id: /ssn|social_?security|national_?id|personal_?code|tax_?id/i // ssn, social_security, national_id, personalCode, tax_id
   };
 
   // ==================== CORE (do not edit) ====================
@@ -77,9 +105,67 @@
       .map(l => l.slice(3))
       .join('\n   ');
 
-  const print = (label, style, data, src) =>
-    src ? console.log(`%c${label}`, style, data, `\n↳ ${src}`)
-        : console.log(`%c${label}`, style, data);
+  // ---------- PII check ----------
+
+  const PII_ON = PII_MODE === 'light' || PII_MODE === 'full';
+
+  const luhn = (digits) => {
+    let sum = 0;
+    for (let i = 0; i < digits.length; i++) {
+      let d = +digits[digits.length - 1 - i];
+      if (i % 2) { d *= 2; if (d > 9) d -= 9; }
+      sum += d;
+    }
+    return sum % 10 === 0;
+  };
+
+  const valueMatch = (str) => Object.entries(PII_PATTERNS).some(([type, re]) => {
+    if (!re) return false;
+    if (type !== 'card') return re.test(str);
+    const all = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+    for (const m of str.matchAll(all)) {
+      const digits = m[0].replace(/\D/g, '');
+      if (digits.length >= 13 && digits.length <= 19 && luhn(digits)) return true;
+    }
+    return false;
+  });
+
+  const keyMatch = (key) =>
+    PII_MODE === 'full' && Object.values(PII_KEY_PATTERNS).some(re => re && re.test(key));
+
+  // Walks a snapshot and returns [{ path, value }] for every value that looks like PII.
+  // In 'full' mode a matching key also flags every value nested under it.
+  const findPII = (v, path = '', keyHit = false, seen = new WeakSet(), out = []) => {
+    if (v === null || v === undefined || v === '') return out;
+    if (typeof v === 'object') {
+      if (seen.has(v)) return out;
+      seen.add(v);
+      const entries = v instanceof Map ? [...v.entries()]
+        : v instanceof Set ? [...v].map((x, i) => [i, x])
+        : v instanceof Date ? []
+        : Object.entries(v);
+      for (const [k, x] of entries) {
+        const p = Array.isArray(v) || v instanceof Set ? `${path}[${k}]` : path ? `${path}.${k}` : String(k);
+        findPII(x, p, keyHit || keyMatch(String(k)), seen, out);
+      }
+      return out;
+    }
+    if (typeof v === 'boolean') return out;
+    if (keyHit || (typeof v === 'string' && valueMatch(v))) out.push({ path: path || '(value)', value: v });
+    return out;
+  };
+
+  const formatPII = (found) => {
+    const w = Math.max(...found.map(f => f.path.length)) + 4;
+    return '\n⚠ PII:\n' + found.map(f => `   ${f.path.padEnd(w)}${f.value}`).join('\n');
+  };
+
+  const print = (label, style, data, src) => {
+    const found = PII_ON ? findPII(data) : [];
+    const extra = (found.length ? formatPII(found) : '') + (src ? `\n↳ ${src}` : '');
+    const args = found.length ? [`%cPII | ${label}`, st.pii, data] : [`%c${label}`, style, data];
+    extra ? console.log(...args, extra) : console.log(...args);
+  };
 
   const log = (entry, src) => {
     if (Object.prototype.toString.call(entry) === '[object Arguments]') {
