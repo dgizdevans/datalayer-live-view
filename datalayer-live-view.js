@@ -1,6 +1,6 @@
 /**
  * dataLayer Live View
- * Version: 0.92
+ * Version: 0.93
  * A lightweight DevTools script for real-time monitoring and debugging of dataLayer pushes.
  *
  * @author  dgizdevans
@@ -119,8 +119,12 @@
     return sum % 10 === 0;
   };
 
-  const valueMatch = (str) => Object.entries(PII_PATTERNS).some(([type, re]) => {
-    if (!re) return false;
+  // Decodes each run of %XX sequences on its own, so one malformed % (e.g. "50% off") does not block the rest.
+  const urlDecode = (str) => str.replace(/(?:%[0-9A-F]{2})+/gi, m => {
+    try { return decodeURIComponent(m); } catch (e) { return m; }
+  });
+
+  const patternMatch = (type, re, str) => {
     if (type !== 'card') return re.test(str);
     const all = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
     for (const m of str.matchAll(all)) {
@@ -128,7 +132,14 @@
       if (digits.length >= 13 && digits.length <= 19 && luhn(digits)) return true;
     }
     return false;
-  });
+  };
+
+  // Checks the value as is and, if it contains %XX sequences, its URL-decoded form too.
+  const valueMatch = (str) => {
+    const decoded = urlDecode(str);
+    const variants = decoded === str ? [str] : [str, decoded];
+    return Object.entries(PII_PATTERNS).some(([type, re]) => re && variants.some(s => patternMatch(type, re, s)));
+  };
 
   const keyMatch = (key) =>
     PII_MODE === 'full' && Object.values(PII_KEY_PATTERNS).some(re => re && re.test(key));

@@ -89,7 +89,6 @@ PII | EVENT | purchase
 Limitations:
 
 - Value formats are checked in strings only; numbers are flagged only by key name in `'full'` mode.
-- URL-encoded values are not decoded: an email written as `john.doe%40example.com` is not found by the email format.
 - The mode is read when the script attaches to `dataLayer`: after changing it, reload the page.
 
 ## Output

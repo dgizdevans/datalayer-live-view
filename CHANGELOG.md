@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.93] — 2026-12-19
+
+Minor release.
+
+### Fixed
+
+- PII check did not find values in URL-encoded form: an email written as `john.doe%40example.com` was not detected; values with `%XX` sequences are now also checked in decoded form
+
 ## [0.92] — 2026-12-13
 
 ### Added
